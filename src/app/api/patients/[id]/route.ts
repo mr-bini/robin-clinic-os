@@ -1,176 +1,120 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(
-  request: NextRequest,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
+    
+    const session = await auth();
+    const tenantId = session?.user?.tenantId;
+
+    if (!tenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
-    }
-
-    const patient = await prisma.patient.findFirst({
-      where: { id, tenantId: tenant.id },
-      include: {
-        appointments: {
-          orderBy: { appointmentDate: "desc" },
-          take: 10,
-          select: {
-            id: true,
-            appointmentDate: true,
-            status: true,
-            type: true,
+    const rawPatient = await prisma.withTenantContext(tenantId, async (tx) => {
+      return tx.patient.findFirst({
+        where: { id, tenantId },
+        include: {
+          appointments: {
+            orderBy: { createdAt: "desc" }
           },
-        },
-        encounters: {
-          orderBy: { createdAt: "desc" },
-          take: 10,
-          select: {
-            id: true,
-            chiefComplaint: true,
-            diagnosis: true,
-            status: true,
-            createdAt: true,
-            doctor: {
-              select: { firstName: true, lastName: true },
-            },
+          prescriptions: {
+            orderBy: { createdAt: "desc" }
           },
-        },
-        prescriptions: {
-          orderBy: { createdAt: "desc" },
-          take: 10,
-          select: {
-            id: true,
-            status: true,
-            createdAt: true,
-            items: {
-              select: { medicationName: true, dose: true, frequency: true },
-            },
+          labOrders: {
+            orderBy: { createdAt: "desc" }
           },
-        },
-        labOrders: {
-          orderBy: { createdAt: "desc" },
-          take: 10,
-          select: {
-            id: true,
-            status: true,
-            createdAt: true,
-            labTest: { select: { name: true } },
-          },
-        },
-        invoices: {
-          orderBy: { createdAt: "desc" },
-          take: 10,
-          select: {
-            id: true,
-            invoiceNumber: true,
-            total: true,
-            paidAmount: true,
-            status: true,
-            createdAt: true,
-          },
-        },
-      },
+          visits: {
+            orderBy: { createdAt: "desc" },
+            include: {
+              clinicalRecord: {
+                include: { doctor: true }
+              },
+              invoices: {
+                include: { payments: true }
+              }
+            }
+          }
+        }
+      });
     });
 
-    if (!patient) {
+    if (!rawPatient) {
       return NextResponse.json({ error: "Patient not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ patient });
-  } catch (error) {
-    console.error("Error fetching patient:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
-  }
-}
+    // Map the database shape to the frontend PatientData shape
+    const patient = {
+      id: rawPatient.id,
+      mrn: rawPatient.mrn,
+      firstName: rawPatient.firstName,
+      lastName: rawPatient.lastName,
+      dateOfBirth: rawPatient.dob ? rawPatient.dob.toISOString() : null,
+      age: rawPatient.dob ? new Date().getFullYear() - rawPatient.dob.getFullYear() : null,
+      gender: rawPatient.gender,
+      phone: rawPatient.phone,
+      email: null,
+      address: null,
+      emergencyContact: null,
+      emergencyPhone: null,
+      nationalId: null,
+      insuranceProvider: null,
+      insurancePolicyNo: null,
+      createdAt: rawPatient.createdAt.toISOString(),
+      
+      appointments: rawPatient.appointments.map(a => ({
+        id: a.id,
+        appointmentDate: a.appointmentDate.toISOString(),
+        status: a.status,
+        type: a.type
+      })),
 
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const { id } = await params;
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
-    }
+      encounters: rawPatient.visits.map(v => ({
+        id: v.id,
+        chiefComplaint: v.clinicalRecord?.chiefComplaint || null,
+        diagnosis: v.clinicalRecord?.diagnosis || null,
+        status: v.status,
+        createdAt: v.createdAt.toISOString(),
+        doctor: v.clinicalRecord?.doctor 
+          ? { firstName: v.clinicalRecord.doctor.firstName, lastName: v.clinicalRecord.doctor.lastName }
+          : { firstName: "Unknown", lastName: "Doctor" }
+      })),
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
-    }
+      prescriptions: rawPatient.prescriptions.map(p => ({
+        id: p.id,
+        status: p.status,
+        createdAt: p.createdAt.toISOString(),
+        items: [{ medicationName: p.medicine, dose: p.dosage, frequency: p.frequency }]
+      })),
 
-    const existing = await prisma.patient.findFirst({
-      where: { id, tenantId: tenant.id },
-    });
-    if (!existing) {
-      return NextResponse.json({ error: "Patient not found" }, { status: 404 });
-    }
+      labOrders: rawPatient.labOrders.map(l => ({
+        id: l.id,
+        status: l.status,
+        createdAt: l.createdAt.toISOString(),
+        labTest: { name: l.testName }
+      })),
 
-    const body = await request.json();
-    const {
-      firstName,
-      lastName,
-      dateOfBirth,
-      age,
-      gender,
-      phone,
-      email,
-      address,
-      emergencyContact,
-      emergencyPhone,
-      nationalId,
-      insuranceProvider,
-      insurancePolicyNo,
-      isActive,
-    } = body;
-
-    const patient = await prisma.patient.update({
-      where: { id },
-      data: {
-        ...(firstName !== undefined && { firstName }),
-        ...(lastName !== undefined && { lastName }),
-        ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null }),
-        ...(age !== undefined && { age: age ? parseInt(age, 10) : null }),
-        ...(gender !== undefined && { gender }),
-        ...(phone !== undefined && { phone: phone || null }),
-        ...(email !== undefined && { email: email || null }),
-        ...(address !== undefined && { address: address || null }),
-        ...(emergencyContact !== undefined && { emergencyContact: emergencyContact || null }),
-        ...(emergencyPhone !== undefined && { emergencyPhone: emergencyPhone || null }),
-        ...(nationalId !== undefined && { nationalId: nationalId || null }),
-        ...(insuranceProvider !== undefined && { insuranceProvider: insuranceProvider || null }),
-        ...(insurancePolicyNo !== undefined && { insurancePolicyNo: insurancePolicyNo || null }),
-        ...(isActive !== undefined && { isActive }),
-      },
-      select: {
-        id: true,
-        mrn: true,
-        firstName: true,
-        lastName: true,
-        phone: true,
-        gender: true,
-        age: true,
-      },
-    });
+      invoices: rawPatient.visits.flatMap(v => v.invoices).map(i => {
+        const paidAmount = i.payments.reduce((sum, p) => sum + Number(p.amount), 0);
+        return {
+          id: i.id,
+          invoiceNumber: `INV-${i.id.slice(0, 6).toUpperCase()}`,
+          total: Number(i.amount),
+          paidAmount: paidAmount,
+          status: i.status,
+          createdAt: i.createdAt.toISOString()
+        };
+      })
+    };
 
     return NextResponse.json({ patient });
-  } catch (error) {
-    console.error("Error updating patient:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  } catch (error: any) {
+    console.error("Patient GET API Error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }

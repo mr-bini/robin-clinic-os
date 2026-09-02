@@ -3,690 +3,372 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
-// ─── Platform Level ───────────────────────────────────────────────
-
-model Platform {
-  id            String   @id @default(cuid())
-  name          String   @default("Robin Clinic OS")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-}
-
-model PlatformAdmin {
-  id        String   @id @default(cuid())
-  userId    String   @unique
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
-}
-
-// ─── Tenant / Clinic ──────────────────────────────────────────────
-
 model Tenant {
-  id            String   @id @default(cuid())
-  name          String
-  slug          String   @unique
-  subdomain     String   @unique
-  currency      String   @default("ETB")
-  timezone      String   @default("Africa/Addis_Ababa")
-  language      String   @default("en")
-  phone         String?
-  email         String?
-  address       String?
-  logoUrl       String?
-  taxId         String?
-  isActive      Boolean  @default(true)
-  plan          String   @default("free")
-  hasPharmacy   Boolean  @default(false)
-  hasLab        Boolean  @default(false)
-  hasRadiology  Boolean  @default(false)
-  hasInsurance  Boolean  @default(false)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name               String
+  subdomain          String   @unique
+  isActive           Boolean  @default(true)
+  subscriptionStatus String   @default("ACTIVE")
+  maxDoctors         Int      @default(5)
+  hasPharmacy        Boolean  @default(true)
+  hasLab             Boolean  @default(true)
+  hasRadiology       Boolean  @default(false)
+  bannerMessage      String?  @db.Text
+  billingCycle       String   @default("MONTHLY") // MONTHLY, YEARLY, LIFETIME
+  createdAt          DateTime @default(now())
 
-  users         User[]
-  roles         Role[]
-  permissions   Permission[]
-  departments   Department[]
-  rooms         Room[]
-  services      Service[]
-  patients      Patient[]
-  appointments  Appointment[]
-  encounters    Encounter[]
-  prescriptions Prescription[]
-  labOrders     LabOrder[]
-  labTests      LabTest[]
-  invoices      Invoice[]
-  payments      Payment[]
-  expenses      Expense[]
-  auditLogs     AuditLog[]
-  notifications Notification[]
-  attendance    Attendance[]
-  workingHours  WorkingHour[]
-  queueEntries  QueueEntry[]
-  medications   Medication[]
-  stockItems    StockItem[]
-  suppliers     Supplier[]
-  labResults    LabResult[]
-  stockMovements StockMovement[]
-  documents     Document[]
+  subscriptionPlanId String?           @db.Uuid
+  subscriptionPlan   SubscriptionPlan? @relation(fields: [subscriptionPlanId], references: [id])
+
+  departments     Department[]
+  users           User[]
+  patients        Patient[]
+  services        Service[]
+  visits          Visit[]
+  invoices        Invoice[]
+  payments        Payment[]
+  queues          Queue[]
+  clinicalRecords ClinicalRecord[]
+  prescriptions   Prescription[]
+  labOrders       LabOrder[]
+  inventoryItems  InventoryItem[]
+  labResults      LabResult[]
+  auditLogs       AuditLog[]
+  appointments    Appointment[]
 }
 
-// ─── Auth & Users ─────────────────────────────────────────────────
+model SubscriptionPlan {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  priceMonthly Decimal  @db.Decimal(10, 2)
+  maxDoctors   Int
+  tenants      Tenant[]
+}
+
+model Department {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+
+  users User[]
+
+  @@unique([tenantId, name])
+}
 
 model User {
-  id            String   @id @default(cuid())
-  tenantId      String?
-  tenant        Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  email         String
-  passwordHash  String
-  firstName     String
-  lastName      String
-  phone         String?
-  role          String   @default("user")
-  isActive      Boolean  @default(true)
-  lastLoginAt   DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
-  platformAdmin PlatformAdmin?
-  userRoles     UserRole[]
-  createdPatients    Patient[]      @relation("PatientCreator")
-  createdAppointments Appointment[] @relation("AppointmentCreator")
-  doctorAppointments  Appointment[] @relation("DoctorAppointments")
-  encounters     Encounter[]  @relation("EncounterDoctor")
-  prescriptions  Prescription[] @relation("PrescriptionDoctor")
-  labOrders      LabOrder[]   @relation("LabOrderDoctor")
-  labResults     LabResult[]  @relation("LabResultTech")
-  labVerifications LabResult[] @relation("LabResultVerifier")
-  payments       Payment[]
-  auditLogs      AuditLog[]
-  attendance     Attendance[]
-  notifications  Notification[]
-  doctorProfile  DoctorProfile?
-  workingHours   WorkingHour[]
+  tenantId String? @db.Uuid
+  tenant   Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  departmentId String?     @db.Uuid
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  email        String
+  passwordHash String
+  firstName    String
+  lastName     String
+  role         String  @default("clinic_staff")
+  isActive     Boolean @default(true)
+
+  accounts           Account[]
+  sessions           Session[]
+  processedPayments  Payment[]
+  clinicalRecords    ClinicalRecord[]
+  prescriptions      Prescription[]
+  labOrders          LabOrder[]
+  verifiedLabResults LabResult[]
+  auditLogs          AuditLog[]
+  appointments       Appointment[]
 
   @@unique([tenantId, email])
 }
 
-model UserRole {
-  id       String @id @default(cuid())
-  userId   String
-  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  roleId   String
-  role     Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, roleId])
-}
-
-// ─── RBAC ─────────────────────────────────────────────────────────
-
-model Role {
-  id          String   @id @default(cuid())
-  tenantId    String?
-  tenant      Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name        String
-  description String?
-  isSystem    Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  rolePermissions RolePermission[]
-  users           UserRole[]
-
-  @@unique([tenantId, name])
-}
-
-model Permission {
-  id          String   @id @default(cuid())
-  tenantId    String?
-  tenant      Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name        String   @unique
-  description String?
-  module      String
-  createdAt   DateTime @default(now())
-
-  rolePermissions RolePermission[]
-}
-
-model RolePermission {
-  id           String     @id @default(cuid())
-  roleId       String
-  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permissionId String
-  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-
-  @@unique([roleId, permissionId])
-}
-
-// ─── Clinic Structure ─────────────────────────────────────────────
-
-model Department {
-  id        String  @id @default(cuid())
-  tenantId  String
-  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name      String
-  code      String?
-  isActive  Boolean @default(true)
-  sortOrder Int     @default(0)
-
-  rooms     Room[]
-  services  Service[]
-
-  @@unique([tenantId, name])
-}
-
-model Room {
-  id           String  @id @default(cuid())
-  tenantId     String
-  tenant       Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  departmentId String?
-  department   Department? @relation(fields: [departmentId], references: [id])
-  name         String
-  code         String?
-  isActive     Boolean @default(true)
-  sortOrder    Int     @default(0)
-
-  appointments Appointment[]
-
-  @@unique([tenantId, name])
-}
-
-model WorkingHour {
-  id        String  @id @default(cuid())
-  tenantId  String
-  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  dayOfWeek Int
-  startTime String
-  endTime   String
-  isActive  Boolean @default(true)
-
-  @@unique([tenantId, userId, dayOfWeek])
-}
-
-// ─── Services ─────────────────────────────────────────────────────
-
-model Service {
-  id           String      @id @default(cuid())
-  tenantId     String
-  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  departmentId String?
-  department   Department? @relation(fields: [departmentId], references: [id])
-  name         String
-  code         String?
-  category     String?
-  price        Decimal
-  isActive     Boolean     @default(true)
-  sortOrder    Int         @default(0)
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
-
-  invoiceItems InvoiceItem[]
-  labTests     LabTest[]
-
-  @@unique([tenantId, name])
-}
-
-// ─── Patients ─────────────────────────────────────────────────────
-
 model Patient {
-  id              String    @id @default(cuid())
-  tenantId        String
-  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  mrn             String
-  firstName       String
-  lastName        String
-  dateOfBirth     DateTime?
-  age             Int?
-  gender          String
-  phone           String?
-  email           String?
-  address         String?
-  emergencyContact String?
-  emergencyPhone  String?
-  nationalId      String?
-  insuranceProvider String?
-  insurancePolicyNo String?
-  insuranceCoverage String?
-  isActive        Boolean   @default(true)
-  createdBy       String?
-  creator         User?     @relation("PatientCreator", fields: [createdBy], references: [id])
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
-  appointments    Appointment[]
-  encounters      Encounter[]
-  prescriptions   Prescription[]
-  labOrders       LabOrder[]
-  invoices        Invoice[]
-  queueEntries    QueueEntry[]
-  documents       Document[]
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  mrn       String
+  firstName String
+  lastName  String
+  phone     String?
+  gender    String
+  dob       DateTime?
+
+  visits        Visit[]
+  prescriptions Prescription[]
+  labOrders     LabOrder[]
+
+  createdAt    DateTime      @default(now())
+  appointments Appointment[]
 
   @@unique([tenantId, mrn])
 }
 
-// ─── Appointments ─────────────────────────────────────────────────
+// NextAuth v5 Models
+model Account {
+  id                String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String  @db.Uuid
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
 
-model Appointment {
-  id           String   @id @default(cuid())
-  tenantId     String
-  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patientId    String
-  patient      Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  doctorId     String?
-  doctor       User?    @relation("DoctorAppointments", fields: [doctorId], references: [id])
-  departmentId String?
-  roomId       String?
-  room         Room?    @relation(fields: [roomId], references: [id])
-  appointmentDate DateTime
-  duration     Int?     @default(30)
-  status       String   @default("scheduled")
-  type         String?
-  notes        String?
-  createdBy    String?
-  creator      User?    @relation("AppointmentCreator", fields: [createdBy], references: [id])
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  encounters   Encounter[]
-  queueEntries QueueEntry[]
+  @@unique([provider, providerAccountId])
 }
 
-// ─── Queue ────────────────────────────────────────────────────────
-
-model QueueEntry {
-  id            String   @id @default(cuid())
-  tenantId      String
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patientId     String
-  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  appointmentId String?
-  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
-  departmentId  String?
-  doctorId      String?
-  roomId        String?
-  position      Int
-  tokenNumber   String?
-  status        String   @default("waiting")
-  priority      String   @default("normal")
-  checkedInAt   DateTime @default(now())
-  calledAt      DateTime?
-  startedAt     DateTime?
-  completedAt   DateTime?
-  skippedAt     DateTime?
-  notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+model Session {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionToken String   @unique
+  userId       String   @db.Uuid
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
-// ─── Doctor Profile ───────────────────────────────────────────────
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
 
-model DoctorProfile {
-  id           String  @id @default(cuid())
-  userId       String  @unique
-  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  specialty    String?
-  licenseNo    String?
-  bio          String?
-  consultationFee Decimal?
-  isAvailable  Boolean @default(true)
-  availabilityStatus String @default("auto")
+  @@unique([identifier, token])
 }
 
-// ─── EMR / Encounters ────────────────────────────────────────────
+model Service {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-model Encounter {
-  id            String   @id @default(cuid())
-  tenantId      String
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patientId     String
-  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  doctorId      String
-  doctor        User     @relation("EncounterDoctor", fields: [doctorId], references: [id])
-  appointmentId String?
-  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
-  chiefComplaint String?
-  vitals        String?
-  subjective    String?
-  objective     String?
-  assessment    String?
-  plan          String?
-  diagnosis     String?
-  notes         String?
-  status        String   @default("in_progress")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  name     String
+  price    Decimal @db.Decimal(10, 2)
+  isActive Boolean @default(true)
 
-  prescriptions Prescription[]
-  labOrders     LabOrder[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-// ─── Prescriptions ────────────────────────────────────────────────
+model Visit {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-model Prescription {
-  id          String   @id @default(cuid())
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  encounterId String
-  encounter   Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
-  patientId   String
-  patient     Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  doctorId    String
-  doctor      User     @relation("PrescriptionDoctor", fields: [doctorId], references: [id])
-  status      String   @default("active")
-  notes       String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  patientId String  @db.Uuid
+  patient   Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
-  items       PrescriptionItem[]
-  dispensedAt DateTime?
+  status String @default("PENDING_PAYMENT") // PENDING_PAYMENT, WAITING, IN_CONSULTATION, COMPLETED
+
+  invoices Invoice[]
+  queue    Queue?
+
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  clinicalRecord ClinicalRecord?
+  prescriptions  Prescription[]
+  labOrders      LabOrder[]
 }
-
-model PrescriptionItem {
-  id             String       @id @default(cuid())
-  prescriptionId String
-  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
-  medicationName String
-  strength       String?
-  dose           String?
-  frequency      String?
-  duration       String?
-  instructions   String?
-  quantity       Int?
-  dispensed      Boolean      @default(false)
-  dispensedAt    DateTime?
-}
-
-// ─── Laboratory ───────────────────────────────────────────────────
-
-model LabTest {
-  id           String   @id @default(cuid())
-  tenantId     String
-  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  serviceId    String?
-  service      Service? @relation(fields: [serviceId], references: [id])
-  name         String
-  code         String?
-  category     String?
-  sampleType   String?
-  unit         String?
-  referenceRange String?
-  referenceRangeMale   String?
-  referenceRangeFemale String?
-  price        Decimal?
-  isActive     Boolean  @default(true)
-  sortOrder    Int      @default(0)
-  createdAt    DateTime @default(now())
-
-  labOrders    LabOrder[]
-
-  @@unique([tenantId, name])
-}
-
-model LabOrder {
-  id           String    @id @default(cuid())
-  tenantId     String
-  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  encounterId  String
-  encounter    Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
-  patientId    String
-  patient      Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  doctorId     String
-  doctor       User      @relation("LabOrderDoctor", fields: [doctorId], references: [id])
-  labTestId    String
-  labTest      LabTest   @relation(fields: [labTestId], references: [id])
-  status       String    @default("ordered")
-  priority     String    @default("routine")
-  clinicalInfo String?
-  collectedAt  DateTime?
-  collectedBy  String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  results      LabResult[]
-}
-
-model LabResult {
-  id           String    @id @default(cuid())
-  tenantId     String
-  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  labOrderId   String
-  labOrder     LabOrder  @relation(fields: [labOrderId], references: [id], onDelete: Cascade)
-  value        String?
-  numericValue Decimal?
-  unit         String?
-  referenceRange String?
-  isAbnormal   Boolean   @default(false)
-  isCritical   Boolean   @default(false)
-  notes        String?
-  enteredById  String?
-  enteredBy    User?     @relation("LabResultTech", fields: [enteredById], references: [id])
-  verifiedById String?
-  verifiedBy   User?     @relation("LabResultVerifier", fields: [verifiedById], references: [id])
-  status       String    @default("draft")
-  enteredAt    DateTime  @default(now())
-  verifiedAt   DateTime?
-  releasedAt   DateTime?
-  updatedAt    DateTime  @updatedAt
-}
-
-// ─── Billing ──────────────────────────────────────────────────────
 
 model Invoice {
-  id           String   @id @default(cuid())
-  tenantId     String
-  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patientId    String
-  patient      Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  invoiceNumber String
-  status       String   @default("draft")
-  subtotal     Decimal
-  taxAmount    Decimal  @default(0)
-  discount     Decimal  @default(0)
-  total        Decimal
-  paidAmount   Decimal  @default(0)
-  dueAmount    Decimal
-  notes        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  items        InvoiceItem[]
-  payments     Payment[]
+  visitId String @db.Uuid
+  visit   Visit  @relation(fields: [visitId], references: [id], onDelete: Cascade)
 
-  @@unique([tenantId, invoiceNumber])
-}
+  amount Decimal @db.Decimal(10, 2)
+  status String  @default("UNPAID") // UNPAID, PAID, CANCELLED
 
-model InvoiceItem {
-  id         String   @id @default(cuid())
-  invoiceId  String
-  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  serviceId  String?
-  service    Service? @relation(fields: [serviceId], references: [id])
-  description String
-  quantity   Int      @default(1)
-  unitPrice  Decimal
-  total      Decimal
+  payments Payment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model Payment {
-  id            String   @id @default(cuid())
-  tenantId      String
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  invoiceId     String
-  invoice       Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  amount        Decimal
-  method        String
-  reference     String?
-  status        String   @default("completed")
-  proofUrl      String?
-  notes         String?
-  createdBy     String
-  creator       User     @relation(fields: [createdBy], references: [id])
-  verifiedById  String?
-  verifiedAt    DateTime?
-  createdAt     DateTime @default(now())
-}
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-// ─── Inventory ────────────────────────────────────────────────────
+  invoiceId String  @db.Uuid
+  invoice   Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
-model Medication {
-  id           String  @id @default(cuid())
-  tenantId     String
-  tenant       Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name         String
-  genericName  String?
-  category     String?
-  form         String?
-  strength     String?
-  unit         String?
-  reorderLevel Int?
-  isActive     Boolean @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  amount    Decimal @db.Decimal(10, 2)
+  method    String // CASH, TRANSFER, TELEBIRR
+  reference String?
 
-  stockItems   StockItem[]
+  cashierId String @db.Uuid
+  cashier   User   @relation(fields: [cashierId], references: [id], onDelete: Restrict)
 
-  @@unique([tenantId, name])
-}
-
-model Supplier {
-  id        String  @id @default(cuid())
-  tenantId  String
-  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name      String
-  contact   String?
-  phone     String?
-  email     String?
-  address   String?
-  isActive  Boolean @default(true)
   createdAt DateTime @default(now())
-
-  stockItems StockItem[]
-
-  @@unique([tenantId, name])
 }
 
-model StockItem {
-  id            String   @id @default(cuid())
-  tenantId      String
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  medicationId  String
-  medication    Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
-  supplierId    String?
-  supplier      Supplier? @relation(fields: [supplierId], references: [id])
-  batchNumber   String?
-  quantity      Int
-  unitPrice     Decimal
-  salePrice     Decimal?
-  expiryDate    DateTime?
-  receivedAt    DateTime @default(now())
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+model Queue {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  stockMovements StockMovement[]
+  visitId String @unique @db.Uuid
+  visit   Visit  @relation(fields: [visitId], references: [id], onDelete: Cascade)
+
+  queueNumber String
+  status      String @default("WAITING") // WAITING, CALLED, COMPLETED
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-model StockMovement {
-  id          String   @id @default(cuid())
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  stockItemId String
-  stockItem   StockItem @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
-  type        String
-  quantity    Int
-  reference   String?
-  notes       String?
-  createdBy   String?
-  createdAt   DateTime @default(now())
+model ClinicalRecord {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  visitId String @unique @db.Uuid
+  visit   Visit  @relation(fields: [visitId], references: [id], onDelete: Cascade)
+
+  doctorId String @db.Uuid
+  doctor   User   @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+
+  chiefComplaint String? @db.Text
+  subjective     String? @db.Text
+  objective      String? @db.Text
+  assessment     String? @db.Text
+  plan           String? @db.Text
+  diagnosis      String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-// ─── Finance ──────────────────────────────────────────────────────
+model Prescription {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-model Expense {
-  id          String   @id @default(cuid())
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category    String
-  amount      Decimal
-  description String?
-  date        DateTime
-  paymentMethod String?
-  reference   String?
-  attachmentUrl String?
-  createdBy   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  visitId String @db.Uuid
+  visit   Visit  @relation(fields: [visitId], references: [id], onDelete: Cascade)
+
+  patientId String  @db.Uuid
+  patient   Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  doctorId String @db.Uuid
+  doctor   User   @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+
+  medicine  String
+  dosage    String
+  frequency String
+  duration  String
+  status    String @default("PENDING") // PENDING, DISPENSED
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-// ─── Documents ────────────────────────────────────────────────────
+model LabOrder {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-model Document {
-  id          String   @id @default(cuid())
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patientId   String?
-  patient     Patient? @relation(fields: [patientId], references: [id])
+  visitId String @db.Uuid
+  visit   Visit  @relation(fields: [visitId], references: [id], onDelete: Cascade)
+
+  patientId String  @db.Uuid
+  patient   Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  doctorId String @db.Uuid
+  doctor   User   @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+
+  testName String
+  status   String @default("ORDERED") // ORDERED, PENDING_PAYMENT, COMPLETED
+
+  labResult LabResult?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model InventoryItem {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   name        String
-  type        String?
-  url         String
-  size        Int?
-  mimeType    String?
-  uploadedBy  String?
-  createdAt   DateTime @default(now())
-}
+  batchNumber String
+  expiryDate  DateTime
+  quantity    Int      @default(0)
+  unit        String
 
-// ─── Notifications ────────────────────────────────────────────────
-
-model Notification {
-  id        String   @id @default(cuid())
-  tenantId  String?
-  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title     String
-  message   String?
-  type      String   @default("info")
-  isRead    Boolean  @default(false)
-  link      String?
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-// ─── Attendance ───────────────────────────────────────────────────
+model LabResult {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-model Attendance {
-  id        String    @id @default(cuid())
-  tenantId  String
-  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  date      DateTime
-  clockIn   DateTime?
-  clockOut  DateTime?
-  status    String    @default("present")
-  notes     String?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  labOrderId String   @unique @db.Uuid
+  labOrder   LabOrder @relation(fields: [labOrderId], references: [id], onDelete: Cascade)
 
-  @@unique([tenantId, userId, date])
+  resultValue  String  @db.Text
+  verifiedById String? @db.Uuid
+  verifiedBy   User?   @relation(fields: [verifiedById], references: [id], onDelete: Restrict)
+
+  status String @default("DRAFT") // DRAFT, VERIFIED
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
-
-// ─── Audit ────────────────────────────────────────────────────────
 
 model AuditLog {
-  id         String   @id @default(cuid())
-  tenantId   String?
-  tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId     String?
-  user       User?    @relation(fields: [userId], references: [id])
+  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String? @db.Uuid
+  tenant   Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  userId String? @db.Uuid
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
   action     String
   resource   String
-  resourceId String?
-  metadata   String?
-  ip         String?
-  createdAt  DateTime @default(now())
+  resourceId String
+  metadata   Json?
+
+  createdAt DateTime @default(now())
+}
+
+model Appointment {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  patientId String  @db.Uuid
+  patient   Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  doctorId String? @db.Uuid
+  doctor   User?   @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+
+  appointmentDate DateTime
+  status          String   @default("scheduled") // scheduled, confirmed, checked_in, cancelled, no_show
+  type            String?
+  duration        Int?
+  notes           String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

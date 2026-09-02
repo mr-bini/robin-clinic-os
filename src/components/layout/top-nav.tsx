@@ -194,15 +194,9 @@ export function TopNav({ items = [], clinicName, user, variant = "light" }: TopN
             <div className="flex items-center gap-2">
               <Link
                 href="/auth/login"
-                className="inline-flex items-center justify-center h-8 px-3 text-[13px] font-medium rounded-lg text-body hover:text-ink hover:bg-surface-soft transition-colors"
+                className="inline-flex items-center justify-center h-8 px-4 text-[13px] font-medium rounded-lg bg-primary text-on-primary hover:bg-primary-active transition-colors"
               >
                 Sign In
-              </Link>
-              <Link
-                href="/auth/register"
-                className="inline-flex items-center justify-center h-8 px-3 text-[13px] font-medium rounded-lg bg-primary text-on-primary hover:bg-primary-active transition-colors"
-              >
-                Get Started
               </Link>
             </div>
           )}

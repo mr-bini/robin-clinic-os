@@ -1,70 +1,58 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function PATCH(
-  request: NextRequest,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const session = await auth();
+    const tenantId = session?.user?.tenantId;
+
+    if (!tenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await params;
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
-    }
-
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
-    }
-
-    const existing = await prisma.queueEntry.findFirst({
-      where: { id, tenantId: tenant.id },
-    });
-    if (!existing) {
-      return NextResponse.json({ error: "Queue entry not found" }, { status: 404 });
-    }
-
     const body = await request.json();
-    const { status, doctorId, roomId } = body;
+    const { status } = body;
 
-    const now = new Date();
-    const updateData: {
-      status?: string;
-      doctorId?: string | null;
-      roomId?: string | null;
-      calledAt?: Date;
-      startedAt?: Date;
-      completedAt?: Date;
-      skippedAt?: Date;
-    } = {};
-
-    if (status !== undefined) {
-      updateData.status = status;
-      if (status === "called") updateData.calledAt = now;
-      if (status === "in_consultation") updateData.startedAt = now;
-      if (status === "completed") updateData.completedAt = now;
-      if (status === "skipped") updateData.skippedAt = now;
+    if (!status) {
+      return NextResponse.json({ error: "Status is required" }, { status: 400 });
     }
 
-    if (doctorId !== undefined) updateData.doctorId = doctorId || null;
-    if (roomId !== undefined) updateData.roomId = roomId || null;
+    // Map UI status back to DB Status
+    let dbStatus = "WAITING";
+    if (status === "called") dbStatus = "CALLED";
+    else if (status === "in_consultation") dbStatus = "IN_CONSULTATION";
+    else if (status === "completed") dbStatus = "COMPLETED";
+    
+    // Sometimes the frontend might send raw DB statuses if not careful
+    if (["WAITING", "CALLED", "IN_CONSULTATION", "COMPLETED"].includes(status.toUpperCase())) {
+      dbStatus = status.toUpperCase();
+    }
 
-    const entry = await prisma.queueEntry.update({
-      where: { id },
-      data: updateData,
-      include: {
-        patient: {
-          select: { id: true, mrn: true, firstName: true, lastName: true, phone: true, age: true, gender: true },
-        },
-      },
+    const updatedQueue = await prisma.withTenantContext(tenantId, async (tx) => {
+      const q = await tx.queue.update({
+        where: { id },
+        data: { status: dbStatus }
+      });
+
+      // If we mark queue as IN_CONSULTATION or COMPLETED, we should probably update Visit status too
+      if (dbStatus === "IN_CONSULTATION" || dbStatus === "COMPLETED") {
+         await tx.visit.update({
+           where: { id: q.visitId },
+           data: { status: dbStatus }
+         });
+      }
+
+      return q;
     });
 
-    return NextResponse.json({ entry });
-  } catch (error) {
-    console.error("Error updating queue entry:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json({ queue: updatedQueue });
+  } catch (error: any) {
+    console.error("Queue PATCH API Error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }

@@ -17,6 +17,7 @@ import {
   BarChart3,
   Settings,
   LogOut,
+  Contact,
 } from "lucide-react";
 
 interface SidebarItem {
@@ -25,7 +26,7 @@ interface SidebarItem {
   icon: React.ReactNode;
 }
 
-interface SidebarSection {
+export interface SidebarSection {
   label: string;
   items: SidebarItem[];
 }
@@ -37,11 +38,11 @@ interface SidebarProps {
     lastName: string;
     email: string;
   };
-  items?: SidebarItem[];
+  customSections?: SidebarSection[];
   onCollapse?: (collapsed: boolean) => void;
 }
 
-const sections: SidebarSection[] = [
+const defaultSections: SidebarSection[] = [
   {
     label: "Overview",
     items: [
@@ -63,6 +64,7 @@ const sections: SidebarSection[] = [
       { label: "Lab", href: "/lab", icon: <FlaskConical className="h-[18px] w-[18px]" /> },
       { label: "Pharmacy", href: "/pharmacy", icon: <Pill className="h-[18px] w-[18px]" /> },
       { label: "Billing", href: "/billing", icon: <Receipt className="h-[18px] w-[18px]" /> },
+      { label: "Staff", href: "/staff", icon: <Contact className="h-[18px] w-[18px]" /> },
     ],
   },
   {
@@ -74,9 +76,11 @@ const sections: SidebarSection[] = [
   },
 ];
 
-export function Sidebar({ user, onCollapse }: SidebarProps) {
+export function Sidebar({ user, customSections, onCollapse, clinicName }: SidebarProps) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = React.useState(false);
+
+  const sectionsToRender = customSections || defaultSections;
 
   React.useEffect(() => {
     onCollapse?.(collapsed);
@@ -104,7 +108,7 @@ export function Sidebar({ user, onCollapse }: SidebarProps) {
           </div>
           {!collapsed && (
             <div className="flex flex-col">
-              <span className="text-sm font-semibold text-ink tracking-tight leading-none">Robin</span>
+              <span className="text-sm font-semibold text-ink tracking-tight leading-none">{clinicName || "Robin"}</span>
               <span className="text-[11px] text-muted leading-none mt-0.5">Clinic OS</span>
             </div>
           )}
@@ -113,7 +117,7 @@ export function Sidebar({ user, onCollapse }: SidebarProps) {
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-3 px-3">
-        {sections.map((section, sectionIdx) => (
+        {sectionsToRender.map((section, sectionIdx) => (
           <div key={section.label} className={cn(sectionIdx > 0 && "mt-6")}>
             {!collapsed && (
               <p className="px-3 mb-1.5 text-[11px] font-semibold text-muted-soft uppercase tracking-wider">
@@ -122,7 +126,12 @@ export function Sidebar({ user, onCollapse }: SidebarProps) {
             )}
             <div className="space-y-0.5">
               {section.items.map((item) => {
-                const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+                const isExact = pathname === item.href;
+                const isNested = pathname.startsWith(item.href + "/");
+                // Don't treat /admin or /dashboard as active for nested routes like /admin/users
+                const isRootPath = item.href === "/admin" || item.href === "/dashboard";
+                const isActive = isRootPath ? isExact : (isExact || isNested);
+
                 return (
                   <Link
                     key={item.href}

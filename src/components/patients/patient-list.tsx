@@ -53,7 +53,7 @@ export function PatientList() {
       const response = await fetch(`/api/patients?${params}`);
       const data = await response.json();
       setPatients(data.patients || []);
-      setPagination(data.pagination);
+      setPagination(data.pagination || { page: 1, limit: 20, total: 0, totalPages: 0 });
     } catch {
       console.error("Failed to fetch patients");
     } finally {

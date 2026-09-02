@@ -236,3 +236,38 @@ h6 { font-size: 13px; line-height: 1.5; }
     scroll-behavior: auto;
   }
 }
+
+@media print {
+  /* Hide standard UI elements */
+  .no-print, header, nav, aside {
+    display: none !important;
+  }
+  
+  /* Reset margins for 80mm thermal receipt printer */
+  @page {
+    margin: 0;
+    size: 80mm auto; /* 80mm roll width */
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: white;
+  }
+
+  .thermal-print {
+    width: 80mm;
+    max-width: 80mm;
+    margin: 0;
+    padding: 4mm;
+    color: black;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.2;
+    page-break-inside: avoid;
+  }
+
+  .thermal-print * {
+    color: black !important;
+  }
+}

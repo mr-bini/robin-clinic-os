@@ -6,12 +6,13 @@ import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Mail, Lock } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
   const [error, setError] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(false);
 
@@ -21,11 +22,30 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      const result = await signIn("credentials", {
+      let subdomain = undefined;
+      if (typeof window !== "undefined") {
+        const hostname = window.location.hostname;
+        const parts = hostname.split(".");
+        // Check for subdomains like 'demo.localhost' or 'demo.robinclinic.com'
+        if (parts.length > 2 || (parts.length === 2 && parts[1] === "localhost")) {
+          const possibleSubdomain = parts[0];
+          if (possibleSubdomain !== "www" && possibleSubdomain !== "app") {
+            subdomain = possibleSubdomain;
+          }
+        }
+      }
+
+      const credentialsPayload: any = {
         email,
         password,
         redirect: false,
-      });
+      };
+
+      if (subdomain) {
+        credentialsPayload.subdomain = subdomain;
+      }
+
+      const result = await signIn("credentials", credentialsPayload) as any;
 
       if (result?.error) {
         setError("Invalid email or password");
@@ -77,11 +97,20 @@ export default function LoginPage() {
 
           <Input
             label="Password"
-            type="password"
+            type={showPassword ? "text" : "password"}
             placeholder="Enter your password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             leftIcon={<Lock className="h-4 w-4" />}
+            rightIcon={
+              <button 
+                type="button" 
+                onClick={() => setShowPassword(!showPassword)}
+                className="text-muted hover:text-ink focus:outline-none"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            }
             required
           />
 
@@ -105,12 +134,7 @@ export default function LoginPage() {
         </form>
       </div>
 
-      <p className="mt-6 text-center text-[13px] text-muted">
-        Don&apos;t have an account?{" "}
-        <Link href="/auth/register" className="text-primary font-medium hover:underline">
-          Get started
-        </Link>
-      </p>
+
     </div>
   );
 }

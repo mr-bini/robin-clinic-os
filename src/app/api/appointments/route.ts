@@ -1,145 +1,99 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(request: NextRequest) {
+export async function GET(request: Request) {
   try {
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
-    }
+    const session = await auth();
+    const tenantId = session?.user?.tenantId;
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
+    if (!tenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { searchParams } = new URL(request.url);
-    const date = searchParams.get("date");
-    const doctorId = searchParams.get("doctorId");
-    const status = searchParams.get("status");
-    const page = parseInt(searchParams.get("page") || "1", 10);
-    const limit = parseInt(searchParams.get("limit") || "20", 10);
-    const skip = (page - 1) * limit;
+    const dateStr = searchParams.get("date");
+    const statusStr = searchParams.get("status");
 
-    const where: {
-      tenantId: string;
-      appointmentDate?: { gte: Date; lt: Date };
-      doctorId?: string;
-      status?: string;
-    } = { tenantId: tenant.id };
+    let whereClause: any = {};
 
-    if (date) {
-      const start = new Date(date);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(date);
-      end.setHours(23, 59, 59, 999);
-      where.appointmentDate = { gte: start, lt: end };
+    if (dateStr) {
+      const startOfDay = new Date(dateStr);
+      startOfDay.setHours(0, 0, 0, 0);
+      
+      const endOfDay = new Date(dateStr);
+      endOfDay.setHours(23, 59, 59, 999);
+
+      whereClause.appointmentDate = {
+        gte: startOfDay,
+        lte: endOfDay,
+      };
     }
 
-    if (doctorId) where.doctorId = doctorId;
-    if (status) where.status = status;
+    if (statusStr) {
+      whereClause.status = statusStr;
+    }
 
-    const [appointments, total] = await Promise.all([
-      prisma.appointment.findMany({
-        where,
-        orderBy: { appointmentDate: "asc" },
-        skip,
-        take: limit,
+    const appointments = await prisma.withTenantContext(tenantId, async (tx) => {
+      return tx.appointment.findMany({
+        where: whereClause,
         include: {
           patient: {
-            select: { id: true, mrn: true, firstName: true, lastName: true, phone: true },
+            select: { id: true, mrn: true, firstName: true, lastName: true, phone: true }
           },
           doctor: {
-            select: { id: true, firstName: true, lastName: true },
-          },
-          room: {
-            select: { id: true, name: true },
-          },
+            select: { id: true, firstName: true, lastName: true }
+          }
         },
-      }),
-      prisma.appointment.count({ where }),
-    ]);
-
-    return NextResponse.json({
-      appointments,
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        orderBy: { appointmentDate: "asc" },
+      });
     });
-  } catch (error) {
-    console.error("Error fetching appointments:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+
+    return NextResponse.json({ appointments });
+  } catch (error: any) {
+    console.error("Appointments GET API Error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }
 
-export async function POST(request: NextRequest) {
+export async function POST(request: Request) {
   try {
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
+    const session = await auth();
+    const tenantId = session?.user?.tenantId;
+
+    if (!tenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
+    const data = await request.json();
+
+    if (!data.appointmentDate) {
+      return NextResponse.json({ error: "Appointment date is required" }, { status: 400 });
     }
 
-    const body = await request.json();
-    const { patientId, doctorId, departmentId, roomId, appointmentDate, duration, type, notes } = body;
-
-    if (!patientId || !appointmentDate) {
-      return NextResponse.json(
-        { error: "Patient and appointment date are required" },
-        { status: 400 }
-      );
+    const combinedDate = new Date(data.appointmentDate);
+    if (isNaN(combinedDate.getTime())) {
+      return NextResponse.json({ error: "Invalid appointment date format" }, { status: 400 });
     }
 
-    const patient = await prisma.patient.findFirst({
-      where: { id: patientId, tenantId: tenant.id },
-    });
-    if (!patient) {
-      return NextResponse.json({ error: "Patient not found" }, { status: 404 });
-    }
-
-    if (doctorId) {
-      const doctor = await prisma.user.findFirst({
-        where: { id: doctorId, tenantId: tenant.id },
+    const appointment = await prisma.withTenantContext(tenantId, async (tx) => {
+      return tx.appointment.create({
+        data: {
+          tenantId,
+          patientId: data.patientId,
+          doctorId: data.doctorId || null,
+          appointmentDate: combinedDate,
+          duration: data.duration ? parseInt(data.duration) : 30,
+          type: data.type || "consultation",
+          notes: data.notes || null,
+          status: "scheduled",
+        }
       });
-      if (!doctor) {
-        return NextResponse.json({ error: "Doctor not found" }, { status: 404 });
-      }
-    }
-
-    const appointment = await prisma.appointment.create({
-      data: {
-        tenantId: tenant.id,
-        patientId,
-        doctorId: doctorId || null,
-        departmentId: departmentId || null,
-        roomId: roomId || null,
-        appointmentDate: new Date(appointmentDate),
-        duration: duration ? parseInt(duration, 10) : 30,
-        type: type || null,
-        notes: notes || null,
-        status: "scheduled",
-      },
-      include: {
-        patient: {
-          select: { id: true, mrn: true, firstName: true, lastName: true },
-        },
-        doctor: {
-          select: { id: true, firstName: true, lastName: true },
-        },
-      },
     });
 
-    return NextResponse.json({ appointment }, { status: 201 });
-  } catch (error) {
-    console.error("Error creating appointment:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json({ success: true, appointment }, { status: 201 });
+  } catch (error: any) {
+    console.error("Appointments POST API Error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }

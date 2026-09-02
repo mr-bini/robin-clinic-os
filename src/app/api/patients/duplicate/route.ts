@@ -1,56 +1,39 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(request: NextRequest) {
+export async function GET(request: Request) {
   try {
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
-    }
+    const session = await auth();
+    const tenantId = session?.user?.tenantId;
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
+    if (!tenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { searchParams } = new URL(request.url);
     const phone = searchParams.get("phone");
 
     if (!phone) {
-      return NextResponse.json({ error: "Phone number required" }, { status: 400 });
+      return NextResponse.json({ isDuplicate: false });
     }
 
-    const normalizedPhone = phone.replace(/\s+/g, "");
-
-    const existing = await prisma.patient.findFirst({
-      where: {
-        tenantId: tenant.id,
-        isActive: true,
-        OR: [
-          { phone: normalizedPhone },
-          { phone: phone },
-          { phone: phone.replace(/^0/, "+251") },
-          { phone: phone.replace(/^\+251/, "0") },
-        ],
-      },
-      select: {
-        id: true,
-        mrn: true,
-        firstName: true,
-        lastName: true,
-        phone: true,
-        gender: true,
-        age: true,
-        createdAt: true,
-      },
+    const existingPatient = await prisma.withTenantContext(tenantId, async (tx) => {
+      return tx.patient.findFirst({
+        where: { phone }
+      });
     });
 
-    return NextResponse.json({ duplicate: existing || null });
-  } catch (error) {
-    console.error("Error checking duplicate:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    if (existingPatient) {
+      return NextResponse.json({ 
+        isDuplicate: true, 
+        patient: existingPatient 
+      });
+    }
+
+    return NextResponse.json({ isDuplicate: false });
+  } catch (error: any) {
+    console.error("Duplicate Check API Error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }

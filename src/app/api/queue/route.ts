@@ -1,129 +1,79 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(request: NextRequest) {
+export async function GET(request: Request) {
   try {
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
-    }
+    const session = await auth();
+    const tenantId = session?.user?.tenantId;
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
+    if (!tenantId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { searchParams } = new URL(request.url);
-    const status = searchParams.get("status") || "waiting";
-    const doctorId = searchParams.get("doctorId");
+    const statusParam = searchParams.get("status") || "waiting";
 
-    const where: {
-      tenantId: string;
-      status?: string;
-      doctorId?: string;
-    } = { tenantId: tenant.id };
+    // Map UI statuses to DB statuses
+    // UI expects: 'waiting' -> WAITING, 'called' -> CALLED, etc.
+    let dbStatus = "WAITING";
+    if (statusParam === "called") dbStatus = "CALLED";
+    else if (statusParam === "in_consultation") dbStatus = "IN_CONSULTATION";
 
-    if (status !== "all") where.status = status;
-    if (doctorId) where.doctorId = doctorId;
-
-    const entries = await prisma.queueEntry.findMany({
-      where,
-      orderBy: { position: "asc" },
-      include: {
-        patient: {
-          select: { id: true, mrn: true, firstName: true, lastName: true, phone: true, age: true, gender: true },
+    const [rawQueue, queueStats] = await prisma.withTenantContext(tenantId, async (tx) => {
+      // For IN_CONSULTATION, we might actually need to look at Visit status
+      // But let's assume it maps to Queue status for now based on the model
+      const q = await tx.queue.findMany({
+        where: { status: dbStatus },
+        include: {
+          visit: {
+            include: {
+              patient: true
+            }
+          }
         },
-        appointment: {
-          select: { id: true, type: true, appointmentDate: true },
+        orderBy: { createdAt: "asc" }
+      });
+
+      const stats = await tx.queue.groupBy({
+        by: ['status'],
+        _count: {
+          id: true,
         },
+      });
+
+      return [q, stats];
+    });
+
+    const entries = rawQueue.map((q, index) => ({
+      id: q.id,
+      position: index + 1,
+      tokenNumber: q.queueNumber,
+      status: q.status.toLowerCase(),
+      priority: "normal",
+      checkedInAt: q.visit.createdAt.toISOString(),
+      calledAt: q.status === "CALLED" ? q.updatedAt.toISOString() : null,
+      startedAt: q.status === "IN_CONSULTATION" ? q.updatedAt.toISOString() : null,
+      patient: {
+        id: q.visit.patient.id,
+        mrn: q.visit.patient.mrn,
+        firstName: q.visit.patient.firstName,
+        lastName: q.visit.patient.lastName,
+        phone: q.visit.patient.phone,
+        age: q.visit.patient.dob ? new Date().getFullYear() - q.visit.patient.dob.getFullYear() : null,
+        gender: q.visit.patient.gender,
       },
-    });
+      appointment: null,
+    }));
 
-    const stats = await prisma.queueEntry.groupBy({
-      by: ["status"],
-      where: { tenantId: tenant.id },
-      _count: { id: true },
-    });
+    const formattedStats = queueStats.map(s => ({
+      status: s.status.toLowerCase(),
+      _count: { id: s._count.id }
+    }));
 
-    return NextResponse.json({ entries, stats });
-  } catch (error) {
-    console.error("Error fetching queue:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
-  }
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    const subdomain = request.headers.get("x-tenant-subdomain");
-    if (!subdomain) {
-      return NextResponse.json({ error: "Tenant context required" }, { status: 400 });
-    }
-
-    const tenant = await prisma.tenant.findUnique({
-      where: { subdomain },
-      select: { id: true },
-    });
-    if (!tenant) {
-      return NextResponse.json({ error: "Clinic not found" }, { status: 404 });
-    }
-
-    const body = await request.json();
-    const { patientId, appointmentId, doctorId, departmentId, roomId, priority } = body;
-
-    if (!patientId) {
-      return NextResponse.json({ error: "Patient is required" }, { status: 400 });
-    }
-
-    const patient = await prisma.patient.findFirst({
-      where: { id: patientId, tenantId: tenant.id },
-    });
-    if (!patient) {
-      return NextResponse.json({ error: "Patient not found" }, { status: 404 });
-    }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-
-    const lastEntry = await prisma.queueEntry.findFirst({
-      where: {
-        tenantId: tenant.id,
-        createdAt: { gte: today, lt: tomorrow },
-      },
-      orderBy: { position: "desc" },
-      select: { position: true, tokenNumber: true },
-    });
-
-    const nextPosition = (lastEntry?.position || 0) + 1;
-    const tokenNumber = `T${String(nextPosition).padStart(3, "0")}`;
-
-    const entry = await prisma.queueEntry.create({
-      data: {
-        tenantId: tenant.id,
-        patientId,
-        appointmentId: appointmentId || null,
-        doctorId: doctorId || null,
-        departmentId: departmentId || null,
-        roomId: roomId || null,
-        position: nextPosition,
-        tokenNumber,
-        status: "waiting",
-        priority: priority || "normal",
-      },
-      include: {
-        patient: {
-          select: { id: true, mrn: true, firstName: true, lastName: true, phone: true, age: true, gender: true },
-        },
-      },
-    });
-
-    return NextResponse.json({ entry }, { status: 201 });
-  } catch (error) {
-    console.error("Error creating queue entry:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json({ entries, stats: formattedStats });
+  } catch (error: any) {
+    console.error("Queue GET API Error:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }
